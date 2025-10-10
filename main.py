@@ -1,25 +1,68 @@
 import os
 import re
-import getpass
-import socket
 import sys
 import argparse
+import getpass
+import socket
+from pathlib import Path
+
 
 VFS_PATH = None
 SCRIPT_PATH = None
+VFS_STRUCTURE = {}
+CURRENT_VFS_PATH = "/"
+
+
+def load_vfs(vfs_root):
+    global VFS_STRUCTURE
+    vfs_root = Path(vfs_root).resolve()
+    if not vfs_root.exists() or not vfs_root.is_dir():
+        raise FileNotFoundError(f"VFS root not found or not a directory: {vfs_root}")
+
+    VFS_STRUCTURE["/"] = "dir"
+
+    for root, dirs, files in os.walk(vfs_root):
+        rel_root = Path(root).relative_to(vfs_root)
+        if rel_root == Path("."):
+            vfs_prefix = "/"
+        else:
+            vfs_prefix = "/" + str(rel_root).replace(os.sep, "/")
+
+        for f in files:
+            full_path = vfs_prefix.rstrip("/") + "/" + f if vfs_prefix != "/" else "/" + f
+            VFS_STRUCTURE[full_path] = "file"
+
+        for d in dirs:
+            full_path = vfs_prefix.rstrip("/") + "/" + d if vfs_prefix != "/" else "/" + d
+            VFS_STRUCTURE[full_path] = "dir"
+
+
+def normalize_vfs_path(path):
+    if not path.startswith("/"):
+        path = CURRENT_VFS_PATH.rstrip("/") + "/" + path
+    parts = path.split("/")
+    stack = []
+    for part in parts:
+        if part == "" or part == ".":
+            continue
+        elif part == "..":
+            if stack:
+                stack.pop()
+        else:
+            stack.append(part)
+    return "/" + "/".join(stack) if stack else "/"
+
 
 def get_prompt():
     username = getpass.getuser()
     hostname = socket.gethostname()
-    cwd = os.getcwd()
-    home = os.path.expanduser("~")
-    if cwd == home:
+    display_cwd = CURRENT_VFS_PATH
+    if display_cwd == "/":
         display_cwd = "~"
-    elif cwd.startswith(home + os.sep):
-        display_cwd = "~" + cwd[len(home):]
-    else:
-        display_cwd = cwd
+    elif display_cwd.startswith("/"):
+        display_cwd = "~" + display_cwd
     return f"{username}@{hostname}:{display_cwd}$ "
+
 
 def expand_env_vars(command: str) -> str:
     def replace_var(match):
@@ -27,6 +70,39 @@ def expand_env_vars(command: str) -> str:
         return os.environ.get(var_name, "")
     pattern = r'\$(\w+)|\$\{([^}]+)\}'
     return re.sub(pattern, replace_var, command)
+
+
+def vfs_ls(path="."):
+    target = normalize_vfs_path(path)
+
+    if target not in VFS_STRUCTURE:
+        print(f"ls: cannot access '{path}': No such file or directory")
+        return
+
+    if VFS_STRUCTURE[target] == "file":
+        print(os.path.basename(target))
+        return
+
+    contents = []
+    target_prefix = target if target == "/" else target + "/"
+    for p in VFS_STRUCTURE:
+        if p.startswith(target_prefix) and p != target:
+            suffix = p[len(target_prefix):]
+            if "/" not in suffix:
+                contents.append(suffix)
+    contents.sort()
+    if contents:
+        print(" ".join(contents))
+
+
+def vfs_cd(path):
+    global CURRENT_VFS_PATH
+    target = normalize_vfs_path(path)
+    if target in VFS_STRUCTURE and VFS_STRUCTURE[target] == "dir":
+        CURRENT_VFS_PATH = target
+    else:
+        print(f"cd: no such directory: {path}")
+
 
 def execute_command(args):
     if not args:
@@ -37,12 +113,15 @@ def execute_command(args):
         print("Exiting shell...")
         return "exit"
     elif cmd == "ls":
-        print(f"ls {' '.join(args[1:])}")
+        path = args[1] if len(args) > 1 else "."
+        vfs_ls(path)
     elif cmd == "cd":
-        print(f"cd {' '.join(args[1:])}")
+        path = args[1] if len(args) > 1 else "/"
+        vfs_cd(path)
     else:
         print(f"shell: command not found: {cmd}")
         return "error"
+
 
 def run_script(script_path):
     if not os.path.isfile(script_path):
@@ -50,7 +129,7 @@ def run_script(script_path):
         return
 
     with open(script_path, 'r', encoding='utf-8') as f:
-        for line_num, line in enumerate(f, 1):
+        for line in f:
             stripped = line.strip()
             if not stripped or stripped.startswith('#'):
                 continue
@@ -61,6 +140,7 @@ def run_script(script_path):
             result = execute_command(args)
             if result == "exit":
                 break
+
 
 def main():
     global VFS_PATH, SCRIPT_PATH
@@ -79,8 +159,12 @@ def main():
     print(f"  --script   = {SCRIPT_PATH if SCRIPT_PATH else 'None'}")
     print()
 
-    if not os.path.isdir(VFS_PATH):
-        print(f"Warning: VFS path does not exist: {VFS_PATH}", file=sys.stderr)
+    try:
+        load_vfs(VFS_PATH)
+        print(f"[INFO] VFS loaded with {len(VFS_STRUCTURE)} entries.")
+    except Exception as e:
+        print(f"shell: failed to load VFS: {e}", file=sys.stderr)
+        sys.exit(1)
 
     if "HOME" not in os.environ:
         os.environ["HOME"] = "/home/user"
@@ -107,6 +191,7 @@ def main():
             break
         except Exception as e:
             print(f"shell: internal error: {e}")
+
 
 if __name__ == "__main__":
     main()
