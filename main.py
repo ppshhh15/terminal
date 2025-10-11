@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 import os
 import re
 import sys
@@ -5,7 +6,6 @@ import argparse
 import getpass
 import socket
 from pathlib import Path
-
 
 VFS_PATH = None
 SCRIPT_PATH = None
@@ -51,6 +51,13 @@ def normalize_vfs_path(path):
         else:
             stack.append(part)
     return "/" + "/".join(stack) if stack else "/"
+
+
+def get_physical_path(vfs_path):
+    if vfs_path == "/":
+        return Path(VFS_PATH)
+    rel_path = vfs_path.lstrip("/")
+    return Path(VFS_PATH) / rel_path
 
 
 def get_prompt():
@@ -104,6 +111,94 @@ def vfs_cd(path):
         print(f"cd: no such directory: {path}")
 
 
+def vfs_head(args):
+    num_lines = 10
+
+    if len(args) == 1:
+        print("head: missing file operand")
+        return
+    elif len(args) == 2:
+        filepath = args[1]
+    elif len(args) >= 3 and args[1] == "-n":
+        try:
+            num_lines = int(args[2])
+            if num_lines < 0:
+                print(f"head: invalid number of lines: '{num_lines}'")
+                return
+            filepath = args[3] if len(args) > 3 else None
+        except (ValueError, IndexError):
+            print("head: invalid usage")
+            return
+    else:
+        filepath = args[-1]
+
+    if not filepath:
+        print("head: missing file operand")
+        return
+
+    target = normalize_vfs_path(filepath)
+    if target not in VFS_STRUCTURE:
+        print(f"head: cannot open '{filepath}' for reading: No such file or directory")
+        return
+    if VFS_STRUCTURE[target] != "file":
+        print(f"head: error reading '{filepath}': Is a directory")
+        return
+
+    try:
+        phys_path = get_physical_path(target)
+        with open(phys_path, 'r', encoding='utf-8', errors='replace') as f:
+            for i, line in enumerate(f):
+                if i >= num_lines:
+                    break
+                print(line.rstrip('\n'))
+    except Exception as e:
+        print(f"head: error reading '{filepath}': {e}")
+
+
+def vfs_tail(args):
+    num_lines = 10
+
+    if len(args) == 1:
+        print("tail: missing file operand")
+        return
+    elif len(args) == 2:
+        filepath = args[1]
+    elif len(args) >= 3 and args[1] == "-n":
+        try:
+            num_lines = int(args[2])
+            if num_lines < 0:
+                print(f"tail: invalid number of lines: '{num_lines}'")
+                return
+            filepath = args[3] if len(args) > 3 else None
+        except (ValueError, IndexError):
+            print("tail: invalid usage")
+            return
+    else:
+        filepath = args[-1]
+
+    if not filepath:
+        print("tail: missing file operand")
+        return
+
+    target = normalize_vfs_path(filepath)
+    if target not in VFS_STRUCTURE:
+        print(f"tail: cannot open '{filepath}' for reading: No such file or directory")
+        return
+    if VFS_STRUCTURE[target] != "file":
+        print(f"tail: error reading '{filepath}': Is a directory")
+        return
+
+    try:
+        phys_path = get_physical_path(target)
+        with open(phys_path, 'r', encoding='utf-8', errors='replace') as f:
+            lines = f.readlines()
+        start = max(0, len(lines) - num_lines)
+        for line in lines[start:]:
+            print(line.rstrip('\n'))
+    except Exception as e:
+        print(f"tail: error reading '{filepath}': {e}")
+
+
 def execute_command(args):
     if not args:
         return
@@ -118,6 +213,10 @@ def execute_command(args):
     elif cmd == "cd":
         path = args[1] if len(args) > 1 else "/"
         vfs_cd(path)
+    elif cmd == "head":
+        vfs_head(args)
+    elif cmd == "tail":
+        vfs_tail(args)
     else:
         print(f"shell: command not found: {cmd}")
         return "error"
@@ -136,8 +235,8 @@ def run_script(script_path):
 
             print(stripped)
             expanded = expand_env_vars(stripped)
-            args = expanded.split()
-            result = execute_command(args)
+            cmd_args = expanded.split()
+            result = execute_command(cmd_args)
             if result == "exit":
                 break
 
