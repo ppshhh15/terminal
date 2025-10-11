@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 import os
 import re
 import sys
@@ -199,6 +198,64 @@ def vfs_tail(args):
         print(f"tail: error reading '{filepath}': {e}")
 
 
+def get_parent_dir(path):
+    if path == "/":
+        return None
+    parent = "/".join(path.rstrip("/").split("/")[:-1])
+    return parent if parent else "/"
+
+
+def vfs_mkdir(args):
+    if len(args) < 2:
+        print("mkdir: missing operand")
+        return
+
+    dir_path = args[1]
+    target = normalize_vfs_path(dir_path)
+
+    if target in VFS_STRUCTURE:
+        print(f"mkdir: cannot create directory '{dir_path}': File exists")
+        return
+
+    parent = get_parent_dir(target)
+    if parent is None:
+        print(f"mkdir: cannot create directory '{dir_path}': Read-only file system")
+        return
+
+    if parent not in VFS_STRUCTURE or VFS_STRUCTURE[parent] != "dir":
+        print(f"mkdir: cannot create directory '{dir_path}': No such file or directory")
+        return
+
+    VFS_STRUCTURE[target] = "dir"
+    print(f"[DEBUG] Created directory: {target}")
+
+
+def vfs_touch(args):
+    if len(args) < 2:
+        print("touch: missing file operand")
+        return
+
+    file_path = args[1]
+    target = normalize_vfs_path(file_path)
+
+    if target in VFS_STRUCTURE:
+        if VFS_STRUCTURE[target] == "dir":
+            print(f"touch: cannot touch '{file_path}': Is a directory")
+        return
+
+    parent = get_parent_dir(target)
+    if parent is None:
+        print(f"touch: cannot touch '{file_path}': Read-only file system")
+        return
+
+    if parent not in VFS_STRUCTURE or VFS_STRUCTURE[parent] != "dir":
+        print(f"touch: cannot touch '{file_path}': No such file or directory")
+        return
+
+    VFS_STRUCTURE[target] = "file"
+    print(f"[DEBUG] Created file: {target}")
+
+
 def execute_command(args):
     if not args:
         return
@@ -217,6 +274,10 @@ def execute_command(args):
         vfs_head(args)
     elif cmd == "tail":
         vfs_tail(args)
+    elif cmd == "mkdir":
+        vfs_mkdir(args)
+    elif cmd == "touch":
+        vfs_touch(args)
     else:
         print(f"shell: command not found: {cmd}")
         return "error"
